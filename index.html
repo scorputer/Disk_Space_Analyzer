@@ -1,0 +1,1599 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TreePulse — Disk Space & Directory Contribution Analyzer</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #0b0f19;
+      color: #e2e8f0;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+    .tree-row {
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-100 selection:bg-indigo-500/30">
+
+  <!-- Top Navigation & Disk Telemetry Bar -->
+  <header class="border-b border-slate-800/80 bg-slate-900/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+          <i data-lucide="hard-drive" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-bold tracking-tight text-white">TreePulse Disk Analyzer</h1>
+            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">v1.0 GUI</span>
+          </div>
+          <p class="text-xs text-slate-400">Hierarchical Directory Size Tree, Parent Contribution Mapper &amp; Safe Deletion Utility</p>
+        </div>
+      </div>
+
+      <!-- Disk Capacity Summary Pill -->
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <div class="bg-slate-950/90 border border-slate-800 rounded-lg px-3 py-1.5 flex items-center gap-3">
+          <div>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="text-slate-400 font-medium">Volume:</span>
+              <span id="diskVolumeLabel" class="text-slate-200 font-semibold mono">NVMe0n1p2 (Root)</span>
+              <span id="diskUsageSummaryText" class="text-indigo-400 font-semibold mono">342.4 GB / 512.0 GB (66.9%)</span>
+            </div>
+            <div class="w-48 sm:w-64 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1 flex">
+              <div id="barRootShare" class="bg-indigo-500 h-full transition-all duration-300" style="width: 35%" title="Scanned Root Folder"></div>
+              <div id="barSystemShare" class="bg-amber-500/80 h-full transition-all duration-300" style="width: 31%" title="Other Disk Usage"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Toolbar Actions -->
+        <label for="folderUploadInput" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition">
+          <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
+          <span>Scan Local Folder</span>
+        </label>
+        <input id="folderUploadInput" type="file" webkitdirectory directory multiple class="hidden" />
+
+        <button id="btnEditDiskModal" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition" title="Configure Total Disk Size">
+          <i data-lucide="sliders" class="w-3.5 h-3.5 text-slate-400"></i>
+          <span>Disk Settings</span>
+        </button>
+
+        <button id="btnToggleLogDrawer" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          <i data-lucide="history" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Activity Log</span>
+          <span id="logCountBadge" class="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-700 text-slate-200 mono">1</span>
+        </button>
+
+        <button id="btnResetDemo" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/70 hover:bg-slate-700 text-slate-300 border border-slate-700/80 transition" title="Reset sample directory tree">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+          <span>Reset Tree</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Breadcrumb & Active Selection Context Bar -->
+  <div class="bg-slate-900/50 border-b border-slate-800/70 px-4 py-2">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 text-xs overflow-x-auto py-0.5" id="breadcrumbContainer">
+        <!-- Populated dynamically -->
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnUndoDelete" type="button" disabled class="disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition">
+          <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
+          <span>Undo Last Delete</span>
+        </button>
+        <button id="btnDeleteSelectedTop" type="button" class="inline-flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold bg-rose-600/20 hover:bg-rose-600 hover:text-white text-rose-300 border border-rose-500/40 transition">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          <span id="btnDeleteSelectedTopLabel">Delete Selected</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Workspace Split View -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+    <!-- LEFT PANEL: Directory Tree & Contribution Bars (7 Cols on large screens) -->
+    <section class="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-xl flex flex-col overflow-hidden shadow-lg">
+      <!-- Tree Controls Header -->
+      <div class="p-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-900">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold text-white flex items-center gap-1.5">
+            <i data-lucide="folder-tree" class="w-4 h-4 text-indigo-400"></i>
+            <span>Directory Hierarchy &amp; Parent Contributions</span>
+          </h2>
+          <span id="treeTotalItemsBadge" class="text-[11px] mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">0 items</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Search input -->
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+            <input id="treeSearchInput" type="text" placeholder="Filter files or folders..." class="bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-lg pl-8 pr-6 py-1 text-xs text-slate-200 placeholder-slate-500 focus:outline-none w-44 sm:w-52" />
+            <button id="btnClearSearch" type="button" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200">
+              <i data-lucide="x" class="w-3 h-3"></i>
+            </button>
+          </div>
+
+          <!-- Sort selector -->
+          <select id="treeSortSelect" aria-label="Sort tree items" class="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+            <option value="size-desc">Sort: Size (Largest First)</option>
+            <option value="size-asc">Sort: Size (Smallest First)</option>
+            <option value="name-asc">Sort: Name (A → Z)</option>
+            <option value="pct-desc">Sort: % of Parent</option>
+          </select>
+
+          <div class="flex items-center rounded-lg border border-slate-800 bg-slate-950 p-0.5">
+            <button id="btnExpandAll" type="button" class="px-2 py-0.5 text-[11px] text-slate-300 hover:text-white hover:bg-slate-800 rounded transition" title="Expand All Folders">Expand All</button>
+            <button id="btnCollapseAll" type="button" class="px-2 py-0.5 text-[11px] text-slate-300 hover:text-white hover:bg-slate-800 rounded transition" title="Collapse to Root">Collapse</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Column Header Legend -->
+      <div class="grid grid-cols-12 gap-2 px-3 py-2 bg-slate-950/70 border-b border-slate-800/80 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <div class="col-span-5 sm:col-span-5">Folder / File Name</div>
+        <div class="col-span-2 sm:col-span-2 text-right">Size</div>
+        <div class="col-span-3 sm:col-span-3">% of Parent Folder</div>
+        <div class="col-span-2 sm:col-span-2 text-right">Actions</div>
+      </div>
+
+      <!-- Tree Rows Container -->
+      <div id="treeContainer" class="divide-y divide-slate-800/50 max-h-[600px] overflow-y-auto select-none">
+        <!-- Populated by renderTree() -->
+      </div>
+
+      <!-- Footer Legend -->
+      <div class="px-3 py-2.5 bg-slate-950/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+        <div class="flex items-center gap-4">
+          <span class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-sm bg-indigo-500 inline-block"></span>
+            <span>Root / Disk Share</span>
+          </span>
+          <span class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block"></span>
+            <span>Subfolder % of Parent</span>
+          </span>
+          <span class="flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block"></span>
+            <span>Heavy (&gt;50% of Parent)</span>
+          </span>
+        </div>
+        <span class="text-[11px] text-slate-400">Click any row to inspect chart • Click trash icon to delete with confirmation</span>
+      </div>
+    </section>
+
+    <!-- RIGHT PANEL: Pie Chart & Contribution Inspector (5 Cols on large screens) -->
+    <section class="lg:col-span-5 flex flex-col gap-4">
+
+      <!-- Selected Node Telemetry Card & Pie Chart -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 shadow-lg flex flex-col gap-4">
+        <!-- Node Header -->
+        <div class="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span id="inspectorNodeBadge" class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">ROOT FOLDER</span>
+              <span id="inspectorNodePath" class="text-xs text-slate-400 mono truncate">/Users/william/Workspace</span>
+            </div>
+            <h2 id="inspectorNodeTitle" class="text-base font-bold text-white mt-1 truncate">Workspace (Root)</h2>
+          </div>
+
+          <button id="btnDeleteSelectedInspector" type="button" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-sm transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Delete...</span>
+          </button>
+        </div>
+
+        <!-- 4 KPI Mini-Cards -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="bg-slate-950/80 border border-slate-800/80 rounded-lg p-2.5">
+            <div class="text-[11px] text-slate-400">Total Size</div>
+            <div id="kpiNodeSize" class="text-sm font-bold text-white mono mt-0.5">182.4 GB</div>
+            <div id="kpiNodeBytes" class="text-[10px] text-slate-500 mono">195,850,508,288 B</div>
+          </div>
+          <div class="bg-slate-950/80 border border-slate-800/80 rounded-lg p-2.5">
+            <div id="kpiParentLabel" class="text-[11px] text-slate-400">% of Parent</div>
+            <div id="kpiParentPct" class="text-sm font-bold text-emerald-400 mono mt-0.5">35.6%</div>
+            <div id="kpiParentName" class="text-[10px] text-slate-500 truncate">of 512.0 GB Disk</div>
+          </div>
+          <div class="bg-slate-950/80 border border-slate-800/80 rounded-lg p-2.5">
+            <div class="text-[11px] text-slate-400">% of Total Disk</div>
+            <div id="kpiDiskPct" class="text-sm font-bold text-indigo-400 mono mt-0.5">35.6%</div>
+            <div id="kpiDiskFreeNote" class="text-[10px] text-slate-500 truncate">169.6 GB Free</div>
+          </div>
+          <div class="bg-slate-950/80 border border-slate-800/80 rounded-lg p-2.5">
+            <div class="text-[11px] text-slate-400">Contents</div>
+            <div id="kpiItemCounts" class="text-sm font-bold text-slate-200 mono mt-0.5">6 dirs, 19 files</div>
+            <div id="kpiLargestChild" class="text-[10px] text-slate-500 truncate">Top: 3DGame_Builds</div>
+          </div>
+        </div>
+
+        <!-- Chart Mode Switcher & Title -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div>
+            <h3 id="chartSectionTitle" class="text-xs font-semibold uppercase tracking-wider text-slate-300">Root Folder vs. Total Disk Usage (Pie Chart)</h3>
+            <p id="chartSectionSubtitle" class="text-[11px] text-slate-400">Showing root folder contents against total 512.0 GB disk capacity</p>
+          </div>
+          <div id="rootChartModeToggleGroup" class="flex items-center rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+            <button id="btnChartModeDisk" type="button" class="px-2.5 py-1 rounded font-medium bg-indigo-600 text-white transition">vs. Total Disk</button>
+            <button id="btnChartModeFolder" type="button" class="px-2.5 py-1 rounded font-medium text-slate-400 hover:text-slate-200 transition">Within Folder (100%)</button>
+          </div>
+        </div>
+
+        <!-- Fixed-Height Chart Container (Core Rule 4) -->
+        <div class="relative h-64 w-full bg-slate-950/60 border border-slate-800/70 rounded-xl p-3 flex items-center justify-center">
+          <canvas id="contributionPieChart"></canvas>
+        </div>
+
+        <!-- Child Contributions Breakdown Table -->
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <h4 id="breakdownTableTitle" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Direct Child Contributions to This Folder</h4>
+            <span id="breakdownReferenceLabel" class="text-[11px] text-slate-400 mono">Base: 100% = 182.4 GB</span>
+          </div>
+          <div class="border border-slate-800 rounded-lg overflow-hidden bg-slate-950/60 max-h-60 overflow-y-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-slate-800 bg-slate-900/80 text-[11px] text-slate-400">
+                  <th class="py-2 px-2.5 font-semibold">Item</th>
+                  <th class="py-2 px-2 font-semibold text-right">Size</th>
+                  <th class="py-2 px-2 font-semibold text-right">% of Folder</th>
+                  <th class="py-2 px-2 font-semibold text-right">% of Disk</th>
+                  <th class="py-2 px-2 font-semibold text-right">Del</th>
+                </tr>
+              </thead>
+              <tbody id="breakdownTableBody" class="divide-y divide-slate-800/50">
+                <!-- Populated dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- DELETE CONFIRMATION MODAL ("Make Sure" Prompt - Core Rule 3 no window.confirm) -->
+  <div id="deleteConfirmModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-rose-500/40 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-150">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h3 class="text-base font-bold text-white">Confirm Permanent Deletion</h3>
+          <p class="text-xs text-slate-300 mt-0.5">Please make sure before deleting this item from the directory tree.</p>
+        </div>
+      </div>
+
+      <!-- Target Details Box -->
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-slate-400">Target Item:</span>
+          <span id="modalTargetName" class="font-bold text-white mono truncate">3DGame_Builds</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-slate-400">Full Path:</span>
+          <span id="modalTargetPath" class="text-slate-300 mono truncate">/Workspace/3DGame_Builds</span>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-slate-400">Item Type &amp; Scope:</span>
+          <span id="modalTargetScope" class="text-amber-300 font-medium">Directory (4 files, 1 subfolder)</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+          <span class="text-slate-400">Space to Reclaim:</span>
+          <span id="modalTargetSize" class="text-emerald-400 font-bold mono">68.4 GB (37.5% of parent)</span>
+        </div>
+      </div>
+
+      <!-- Safety Verification Checkbox -->
+      <label class="flex items-start gap-2.5 cursor-pointer select-none bg-rose-950/25 border border-rose-500/25 rounded-lg p-2.5">
+        <input id="modalConfirmCheckbox" type="checkbox" class="mt-0.5 rounded border-slate-700 text-rose-600 focus:ring-rose-500" />
+        <span class="text-xs text-slate-200 leading-relaxed">
+          I am sure I want to delete <strong id="modalCheckboxItemName" class="text-white">this item</strong> and recalculate all parent folder and root disk percentages.
+        </span>
+      </label>
+
+      <div class="flex items-center justify-end gap-2.5 pt-1">
+        <button id="btnCancelDeleteModal" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
+          Cancel, Keep Item
+        </button>
+        <button id="btnExecuteDeleteModal" type="button" disabled class="disabled:opacity-40 disabled:pointer-events-none inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/20 transition">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          <span>Yes, Make Sure &amp; Delete</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DISK SETTINGS MODAL -->
+  <div id="diskSettingsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl flex flex-col gap-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <i data-lucide="hard-drive" class="w-4 h-4 text-indigo-400"></i>
+          <span>Configure Disk Capacity &amp; Non-Root Usage</span>
+        </h3>
+        <button id="btnCloseDiskModal" type="button" class="text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <p class="text-xs text-slate-400">
+        When inspecting the Root Folder, the pie chart compares your root directory against total disk capacity. Adjust the simulated or physical drive parameters below:
+      </p>
+
+      <div class="space-y-3 text-xs">
+        <div>
+          <label for="inputDiskLabel" class="block text-slate-300 font-medium mb-1">Volume / Drive Label</label>
+          <input id="inputDiskLabel" type="text" value="NVMe0n1p2 (System SSD)" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-100 focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div>
+          <label for="inputTotalDiskGB" class="block text-slate-300 font-medium mb-1">Total Disk Capacity (GB)</label>
+          <input id="inputTotalDiskGB" type="number" min="1" step="1" value="512" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-100 mono focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div>
+          <label for="inputOtherUsedGB" class="block text-slate-300 font-medium mb-1">Other Disk Space Used Outside Root Folder (GB)</label>
+          <input id="inputOtherUsedGB" type="number" min="0" step="0.5" value="160" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-100 mono focus:outline-none focus:border-indigo-500" />
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button id="btnSaveDiskSettings" type="button" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+          Apply Disk Parameters
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SLIDE-OUT ACTIVITY & DELETION AUDIT LOG DRAWER -->
+  <div id="logDrawerBackdrop" class="fixed inset-0 z-40 hidden bg-slate-950/60 backdrop-blur-xs">
+    <aside class="fixed right-0 top-0 bottom-0 w-full max-w-md bg-slate-900 border-l border-slate-800 shadow-2xl flex flex-col z-50">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="scroll-text" class="w-4 h-4 text-emerald-400"></i>
+          <h3 class="text-sm font-bold text-white">Audit &amp; Deletion Log</h3>
+        </div>
+        <button id="btnCloseLogDrawer" type="button" class="text-slate-400 hover:text-white p-1">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="auditLogList" class="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs">
+        <!-- Populated dynamically -->
+      </div>
+    </aside>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastBanner" class="fixed bottom-4 right-4 z-50 hidden items-center gap-2.5 bg-slate-900 border border-indigo-500/50 text-slate-100 px-4 py-2.5 rounded-xl shadow-2xl text-xs">
+    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+    <span id="toastMessage">Action completed.</span>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. INITIAL SAMPLE FILESYSTEM DATA & STATE MODEL
+    // =========================================================================
+    const GB = 1024 * 1024 * 1024;
+    const MB = 1024 * 1024;
+    const KB = 1024;
+
+    function createInitialTree() {
+      return {
+        id: 'root',
+        name: 'Workspace',
+        type: 'directory',
+        expanded: true,
+        children: [
+          {
+            id: 'dir-3dgame',
+            name: '3DGame_Evolution_Project',
+            type: 'directory',
+            expanded: true,
+            children: [
+              {
+                id: 'dir-assets',
+                name: 'Builds_and_Baked_Textures',
+                type: 'directory',
+                expanded: true,
+                children: [
+                  { id: 'f-benthic-tex', name: 'benthic_4k_lightmaps.pak', type: 'file', size: Math.round(28.4 * GB) },
+                  { id: 'f-creature-mesh', name: 'procedural_fauna_cache.bin', type: 'file', size: Math.round(19.2 * GB) },
+                  { id: 'f-audio-stems', name: 'hydrothermal_ambient_wavs.zip', type: 'file', size: Math.round(11.6 * GB) }
+                ]
+              },
+              {
+                id: 'dir-docker',
+                name: 'Docker_CrossPlatform_Images',
+                type: 'directory',
+                expanded: false,
+                children: [
+                  { id: 'f-android-ndk', name: 'android_arm64_sdk_image.tar', type: 'file', size: Math.round(14.8 * GB) },
+                  { id: 'f-linux-runtime', name: 'linux_vulkan_test_runner.tar', type: 'file', size: Math.round(8.2 * GB) }
+                ]
+              },
+              { id: 'f-git-pack', name: 'repo_history_packfile.pack', type: 'file', size: Math.round(3.4 * GB) }
+            ]
+          },
+          {
+            id: 'dir-media',
+            name: 'Media_and_Floorplans',
+            type: 'directory',
+            expanded: true,
+            children: [
+              {
+                id: 'dir-raw-video',
+                name: 'Camera_Captures_4K',
+                type: 'directory',
+                expanded: false,
+                children: [
+                  { id: 'f-pond-timelapse', name: 'frog_pond_timelapse_raw.mov', type: 'file', size: Math.round(31.5 * GB) },
+                  { id: 'f-tour-walkthrough', name: 'property_walkthrough_uncompressed.mp4', type: 'file', size: Math.round(18.9 * GB) }
+                ]
+              },
+              {
+                id: 'dir-magicplan',
+                name: 'MagicPlan_2D_Exports',
+                type: 'directory',
+                expanded: false,
+                children: [
+                  { id: 'f-scan-mesh', name: 'residence_spatial_lidar_scan.obj', type: 'file', size: Math.round(6.8 * GB) },
+                  { id: 'f-ortho-pdf', name: 'high_res_floorplan_renders.tiff', type: 'file', size: Math.round(2.4 * GB) }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'dir-python-env',
+            name: 'Python_CV_Environments',
+            type: 'directory',
+            expanded: false,
+            children: [
+              { id: 'f-venv-cuda', name: 'pytorch_cuda_venv_archive.tar.gz', type: 'file', size: Math.round(22.0 * GB) },
+              { id: 'f-rgb-dataset', name: 'huesatval_calibration_frames.npz', type: 'file', size: Math.round(9.5 * GB) },
+              { id: 'f-opencv-wheels', name: 'local_wheelhouse_cache.zip', type: 'file', size: Math.round(4.1 * GB) }
+            ]
+          },
+          {
+            id: 'dir-backups',
+            name: 'System_Snapshots_Old',
+            type: 'directory',
+            expanded: false,
+            children: [
+              { id: 'f-snap-oct', name: 'workstation_backup_2026_10.img', type: 'file', size: Math.round(16.2 * GB) },
+              { id: 'f-temp-logs', name: 'crash_dumps_and_symbol_cache.dmp', type: 'file', size: Math.round(5.4 * GB) }
+            ]
+          },
+          { id: 'f-root-iso', name: 'ubuntu_24.04_desktop_amd64.iso', type: 'file', size: Math.round(4.9 * GB) },
+          { id: 'f-root-db', name: 'local_indexing_cache.sqlite', type: 'file', size: Math.round(1.8 * GB) }
+        ]
+      };
+    }
+
+    const state = {
+      tree: createInitialTree(),
+      selectedId: 'root',
+      searchQuery: '',
+      sortBy: 'size-desc',
+      rootChartMode: 'disk', // 'disk' (against total disk) or 'folder' (100% of root folder)
+      diskConfig: {
+        label: 'NVMe0n1p2 (System SSD)',
+        totalBytes: 512 * GB,
+        otherUsedBytes: 158 * GB
+      },
+      pendingDeleteId: null,
+      undoStack: [],
+      auditLog: [
+        {
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          action: 'INIT',
+          message: 'Scanned root directory "/Workspace" and mapped hierarchical parent contribution percentages.'
+        }
+      ]
+    };
+
+    let pieChartInstance = null;
+
+    // =========================================================================
+    // 2. TREE RECURSION & CONTRIBUTION MATH HELPERS
+    // =========================================================================
+    function computeTreeMetrics(node, parentSize = null, pathPrefix = '') {
+      const currentPath = pathPrefix ? `${pathPrefix}/${node.name}` : `/${node.name}`;
+      node.path = currentPath;
+
+      if (node.type === 'file') {
+        node.size = Number(node.size) || 0;
+        node.fileCount = 1;
+        node.dirCount = 0;
+        return node.size;
+      }
+
+      let totalSize = 0;
+      let fileCount = 0;
+      let dirCount = 0;
+      const children = node.children || [];
+
+      for (const child of children) {
+        totalSize += computeTreeMetrics(child, null, currentPath);
+        if (child.type === 'directory') {
+          dirCount += 1 + (child.dirCount || 0);
+          fileCount += (child.fileCount || 0);
+        } else {
+          fileCount += 1;
+        }
+      }
+
+      node.size = totalSize;
+      node.fileCount = fileCount;
+      node.dirCount = dirCount;
+
+      // Second pass on immediate children to assign exact % contribution to THIS folder
+      for (const child of children) {
+        child.parentId = node.id;
+        child.parentName = node.name;
+        child.parentSize = totalSize;
+        child.pctOfParent = totalSize > 0 ? (child.size / totalSize) * 100 : 0;
+      }
+
+      if (node.id === 'root') {
+        node.parentId = null;
+        node.parentName = state.diskConfig.label;
+        node.parentSize = state.diskConfig.totalBytes;
+        node.pctOfParent = state.diskConfig.totalBytes > 0
+          ? (node.size / state.diskConfig.totalBytes) * 100
+          : 0;
+      }
+
+      return totalSize;
+    }
+
+    function findNodeById(node, targetId) {
+      if (!node) return null;
+      if (node.id === targetId) return node;
+      if (node.children) {
+        for (const child of node.children) {
+          const found = findNodeById(child, targetId);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+
+    function findParentOfNode(rootNode, targetId) {
+      if (!rootNode || !rootNode.children) return null;
+      for (const child of rootNode.children) {
+        if (child.id === targetId) return rootNode;
+        const found = findParentOfNode(child, targetId);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    function getAncestors(rootNode, targetId) {
+      const chain = [];
+      function dfs(curr) {
+        if (!curr) return false;
+        chain.push(curr);
+        if (curr.id === targetId) return true;
+        if (curr.children) {
+          for (const ch of curr.children) {
+            if (dfs(ch)) return true;
+          }
+        }
+        chain.pop();
+        return false;
+      }
+      dfs(rootNode);
+      return chain;
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const k = 1024;
+      const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+      const i = Math.min(Math.floor(Math.log(Math.max(1, bytes)) / Math.log(k)), sizes.length - 1);
+      const val = bytes / Math.pow(k, i);
+      return `${val >= 100 || i === 0 ? val.toFixed(0) : val.toFixed(1)} ${sizes[i]}`;
+    }
+
+    function formatPct(pct) {
+      if (!Number.isFinite(pct) || pct <= 0) return '0.0%';
+      if (pct < 0.1) return '<0.1%';
+      return `${pct.toFixed(1)}%`;
+    }
+
+    function sortNodes(nodes, sortMode) {
+      const copy = [...nodes];
+      copy.sort((a, b) => {
+        if (sortMode === 'size-desc') return b.size - a.size;
+        if (sortMode === 'size-asc') return a.size - b.size;
+        if (sortMode === 'name-asc') return a.name.localeCompare(b.name);
+        if (sortMode === 'pct-desc') return (b.pctOfParent || 0) - (a.pctOfParent || 0);
+        return b.size - a.size;
+      });
+      return copy;
+    }
+
+    function matchesSearch(node, query) {
+      if (!query) return true;
+      const q = query.toLowerCase();
+      if (node.name.toLowerCase().includes(q)) return true;
+      if (node.children) {
+        return node.children.some(ch => matchesSearch(ch, q));
+      }
+      return false;
+    }
+
+    // =========================================================================
+    // 3. UI RENDERING: TOP BAR, BREADCRUMBS, TREE & INSPECTOR
+    // =========================================================================
+    function refreshAll() {
+      computeTreeMetrics(state.tree);
+
+      // Ensure total disk is at least root + otherUsed
+      const rootBytes = state.tree.size;
+      if (rootBytes + state.diskConfig.otherUsedBytes > state.diskConfig.totalBytes) {
+        state.diskConfig.totalBytes = Math.ceil((rootBytes + state.diskConfig.otherUsedBytes) / GB + 32) * GB;
+      }
+      // Re-run root pct computation if totalBytes adjusted
+      computeTreeMetrics(state.tree);
+
+      // Verify selectedId still exists
+      if (!findNodeById(state.tree, state.selectedId)) {
+        state.selectedId = 'root';
+      }
+
+      renderTopDiskBar();
+      renderBreadcrumbs();
+      renderTree();
+      renderInspectorAndChart();
+      renderAuditLog();
+      if (window.lucide) {
+        window.lucide.createIcons();
+      }
+    }
+
+    function renderTopDiskBar() {
+      const rootBytes = state.tree.size;
+      const otherBytes = state.diskConfig.otherUsedBytes;
+      const totalBytes = state.diskConfig.totalBytes;
+      const usedBytes = rootBytes + otherBytes;
+      const usedPct = totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0;
+      const rootSharePct = totalBytes > 0 ? (rootBytes / totalBytes) * 100 : 0;
+      const otherSharePct = totalBytes > 0 ? (otherBytes / totalBytes) * 100 : 0;
+
+      document.getElementById('diskVolumeLabel').textContent = state.diskConfig.label;
+      document.getElementById('diskUsageSummaryText').textContent =
+        `${formatBytes(usedBytes)} / ${formatBytes(totalBytes)} (${formatPct(usedPct)})`;
+      document.getElementById('barRootShare').style.width = `${Math.min(100, rootSharePct).toFixed(1)}%`;
+      document.getElementById('barSystemShare').style.width = `${Math.min(100 - rootSharePct, otherSharePct).toFixed(1)}%`;
+
+      document.getElementById('treeTotalItemsBadge').textContent =
+        `${state.tree.dirCount} folders, ${state.tree.fileCount} files`;
+
+      const undoBtn = document.getElementById('btnUndoDelete');
+      undoBtn.disabled = state.undoStack.length === 0;
+      document.getElementById('logCountBadge').textContent = String(state.auditLog.length);
+    }
+
+    function renderBreadcrumbs() {
+      const container = document.getElementById('breadcrumbContainer');
+      const chain = getAncestors(state.tree, state.selectedId);
+      container.innerHTML = '';
+
+      chain.forEach((node, idx) => {
+        const isLast = idx === chain.length - 1;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isLast
+          ? 'px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold mono flex items-center gap-1'
+          : 'px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 mono transition flex items-center gap-1';
+        btn.innerHTML = `<i data-lucide="${node.type === 'directory' ? 'folder' : 'file'}" class="w-3 h-3"></i><span>${escapeHtml(node.name)}</span>`;
+        btn.addEventListener('click', () => {
+          state.selectedId = node.id;
+          refreshAll();
+        });
+        container.appendChild(btn);
+
+        if (!isLast) {
+          const sep = document.createElement('span');
+          sep.className = 'text-slate-600 select-none';
+          sep.textContent = '/';
+          container.appendChild(sep);
+        }
+      });
+
+      const selectedNode = findNodeById(state.tree, state.selectedId);
+      const topDeleteBtn = document.getElementById('btnDeleteSelectedTop');
+      const topDeleteLabel = document.getElementById('btnDeleteSelectedTopLabel');
+      if (selectedNode && selectedNode.id !== 'root') {
+        topDeleteBtn.disabled = false;
+        topDeleteBtn.classList.remove('opacity-40', 'pointer-events-none');
+        topDeleteLabel.textContent = `Delete "${selectedNode.name}"`;
+      } else {
+        topDeleteBtn.disabled = true;
+        topDeleteBtn.classList.add('opacity-40', 'pointer-events-none');
+        topDeleteLabel.textContent = 'Root Protected (Select Child to Delete)';
+      }
+    }
+
+    function renderTree() {
+      const container = document.getElementById('treeContainer');
+      container.innerHTML = '';
+
+      const rows = [];
+      function buildVisibleRows(node, depth) {
+        if (!matchesSearch(node, state.searchQuery)) return;
+        rows.push({ node, depth });
+        if (node.type === 'directory' && (node.expanded || state.searchQuery.trim() !== '') && node.children) {
+          const sortedChildren = sortNodes(node.children, state.sortBy);
+          for (const child of sortedChildren) {
+            buildVisibleRows(child, depth + 1);
+          }
+        }
+      }
+
+      buildVisibleRows(state.tree, 0);
+
+      if (rows.length === 0) {
+        container.innerHTML = `
+          <div class="p-8 text-center text-xs text-slate-400">
+            No files or directories match "${escapeHtml(state.searchQuery)}".
+          </div>`;
+        return;
+      }
+
+      for (const { node, depth } of rows) {
+        const isSelected = node.id === state.selectedId;
+        const isRoot = node.id === 'root';
+        const pct = node.pctOfParent || 0;
+
+        // Color coding for contribution bar
+        let barColor = 'bg-emerald-500';
+        let badgeColor = 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30';
+        if (isRoot) {
+          barColor = 'bg-indigo-500';
+          badgeColor = 'text-indigo-300 bg-indigo-500/15 border-indigo-500/30';
+        } else if (pct >= 50) {
+          barColor = 'bg-rose-500';
+          badgeColor = 'text-rose-300 bg-rose-500/15 border-rose-500/30';
+        } else if (pct >= 25) {
+          barColor = 'bg-amber-500';
+          badgeColor = 'text-amber-300 bg-amber-500/15 border-amber-500/30';
+        }
+
+        const rowEl = document.createElement('div');
+        rowEl.className = `tree-row grid grid-cols-12 gap-2 items-center px-3 py-2 text-xs cursor-pointer border-l-2 ${
+          isSelected
+            ? 'bg-indigo-600/15 border-l-indigo-400 text-white'
+            : 'hover:bg-slate-800/50 border-l-transparent text-slate-200'
+        }`;
+
+        const indentPx = depth * 18;
+
+        // Col 1: Name + expand toggle + icon
+        const nameCol = document.createElement('div');
+        nameCol.className = 'col-span-5 sm:col-span-5 flex items-center gap-1.5 min-w-0';
+        nameCol.style.paddingLeft = `${indentPx}px`;
+
+        if (node.type === 'directory') {
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'p-0.5 rounded hover:bg-slate-700/70 text-slate-400 hover:text-white shrink-0';
+          toggleBtn.innerHTML = `<i data-lucide="${node.expanded ? 'chevron-down' : 'chevron-right'}" class="w-3.5 h-3.5"></i>`;
+          toggleBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            node.expanded = !node.expanded;
+            renderTree();
+            if (window.lucide) window.lucide.createIcons();
+          });
+          nameCol.appendChild(toggleBtn);
+        } else {
+          const spacer = document.createElement('span');
+          spacer.className = 'w-4 inline-block shrink-0';
+          nameCol.appendChild(spacer);
+        }
+
+        const iconSpan = document.createElement('span');
+        iconSpan.className = `shrink-0 ${
+          isRoot ? 'text-indigo-400' : node.type === 'directory' ? 'text-amber-400' : 'text-sky-400'
+        }`;
+        iconSpan.innerHTML = `<i data-lucide="${
+          isRoot ? 'hard-drive' : node.type === 'directory' ? (node.expanded ? 'folder-open' : 'folder') : 'file-code'
+        }" class="w-4 h-4"></i>`;
+        nameCol.appendChild(iconSpan);
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = `truncate ${node.type === 'directory' ? 'font-semibold' : 'font-normal text-slate-300'}`;
+        titleSpan.textContent = node.name;
+        titleSpan.title = `${node.path} (${formatBytes(node.size)})`;
+        nameCol.appendChild(titleSpan);
+
+        if (node.type === 'directory') {
+          const countPill = document.createElement('span');
+          countPill.className = 'text-[10px] text-slate-500 mono shrink-0 ml-1 hidden sm:inline';
+          countPill.textContent = `(${(node.children || []).length})`;
+          nameCol.appendChild(countPill);
+        }
+
+        // Col 2: Human size
+        const sizeCol = document.createElement('div');
+        sizeCol.className = 'col-span-2 sm:col-span-2 text-right mono font-medium text-slate-200';
+        sizeCol.textContent = formatBytes(node.size);
+
+        // Col 3: % of Parent Bar + Badge
+        const pctCol = document.createElement('div');
+        pctCol.className = 'col-span-3 sm:col-span-3 flex items-center gap-2';
+        pctCol.innerHTML = `
+          <div class="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden hidden sm:block" title="${formatPct(pct)} of ${escapeHtml(node.parentName || 'Parent')}">
+            <div class="${barColor} h-full rounded-full transition-all duration-300" style="width: ${Math.min(100, Math.max(2, pct)).toFixed(1)}%"></div>
+          </div>
+          <span class="mono text-[11px] font-semibold px-1.5 py-0.5 rounded border ${badgeColor} shrink-0" title="${
+            isRoot ? 'Percentage of Total Disk Capacity' : `Percentage of parent folder (${escapeHtml(node.parentName)})`
+          }">
+            ${formatPct(pct)}${isRoot ? ' disk' : ''}
+          </span>
+        `;
+
+        // Col 4: Actions (Inspect / Delete)
+        const actionCol = document.createElement('div');
+        actionCol.className = 'col-span-2 sm:col-span-2 flex items-center justify-end gap-1';
+
+        const inspectBtn = document.createElement('button');
+        inspectBtn.type = 'button';
+        inspectBtn.className = 'p-1 rounded hover:bg-slate-700 text-slate-400 hover:text-indigo-300 transition';
+        inspectBtn.title = 'Inspect contribution chart';
+        inspectBtn.innerHTML = '<i data-lucide="pie-chart" class="w-3.5 h-3.5"></i>';
+        inspectBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.selectedId = node.id;
+          refreshAll();
+        });
+        actionCol.appendChild(inspectBtn);
+
+        if (!isRoot) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition';
+          delBtn.title = `Delete ${node.name} (prompts to make sure)`;
+          delBtn.innerHTML = '<i data-lucide="trash-2" class="w-3.5 h-3.5"></i>';
+          delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openDeleteConfirmationModal(node.id);
+          });
+          actionCol.appendChild(delBtn);
+        } else {
+          const lockSpan = document.createElement('span');
+          lockSpan.className = 'p-1 text-slate-600';
+          lockSpan.title = 'Root folder cannot be deleted directly';
+          lockSpan.innerHTML = '<i data-lucide="shield" class="w-3.5 h-3.5"></i>';
+          actionCol.appendChild(lockSpan);
+        }
+
+        rowEl.appendChild(nameCol);
+        rowEl.appendChild(sizeCol);
+        rowEl.appendChild(pctCol);
+        rowEl.appendChild(actionCol);
+
+        rowEl.addEventListener('click', () => {
+          state.selectedId = node.id;
+          refreshAll();
+        });
+
+        container.appendChild(rowEl);
+      }
+    }
+
+    // =========================================================================
+    // 4. PIE CHART & RIGHT-HAND CONTRIBUTION INSPECTOR
+    // =========================================================================
+    function renderInspectorAndChart() {
+      const node = findNodeById(state.tree, state.selectedId) || state.tree;
+      const isRoot = node.id === 'root';
+      const totalDisk = state.diskConfig.totalBytes;
+      const otherUsed = state.diskConfig.otherUsedBytes;
+      const freeDisk = Math.max(0, totalDisk - state.tree.size - otherUsed);
+
+      // Update Header
+      const badgeEl = document.getElementById('inspectorNodeBadge');
+      if (isRoot) {
+        badgeEl.textContent = 'ROOT FOLDER';
+        badgeEl.className = 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30';
+      } else if (node.type === 'directory') {
+        badgeEl.textContent = 'SUBDIRECTORY';
+        badgeEl.className = 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+      } else {
+        badgeEl.textContent = 'FILE';
+        badgeEl.className = 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30';
+      }
+
+      document.getElementById('inspectorNodePath').textContent = node.path;
+      document.getElementById('inspectorNodeTitle').textContent = isRoot ? `${node.name} (Root Directory)` : node.name;
+
+      const inspectorDelBtn = document.getElementById('btnDeleteSelectedInspector');
+      if (isRoot) {
+        inspectorDelBtn.disabled = true;
+        inspectorDelBtn.classList.add('opacity-40', 'pointer-events-none');
+      } else {
+        inspectorDelBtn.disabled = false;
+        inspectorDelBtn.classList.remove('opacity-40', 'pointer-events-none');
+      }
+
+      // KPI Cards
+      document.getElementById('kpiNodeSize').textContent = formatBytes(node.size);
+      document.getElementById('kpiNodeBytes').textContent = `${node.size.toLocaleString()} B`;
+
+      document.getElementById('kpiParentLabel').textContent = isRoot ? '% of Total Disk' : '% of Parent Folder';
+      document.getElementById('kpiParentPct').textContent = formatPct(node.pctOfParent);
+      document.getElementById('kpiParentName').textContent = isRoot
+        ? `of ${formatBytes(totalDisk)} Drive`
+        : `of ${node.parentName} (${formatBytes(node.parentSize)})`;
+
+      const diskPct = totalDisk > 0 ? (node.size / totalDisk) * 100 : 0;
+      document.getElementById('kpiDiskPct').textContent = formatPct(diskPct);
+      document.getElementById('kpiDiskFreeNote').textContent = `${formatBytes(freeDisk)} Free on Disk`;
+
+      if (node.type === 'directory') {
+        document.getElementById('kpiItemCounts').textContent = `${node.dirCount} dirs, ${node.fileCount} files`;
+        const sortedCh = sortNodes(node.children || [], 'size-desc');
+        document.getElementById('kpiLargestChild').textContent = sortedCh.length > 0
+          ? `Largest: ${sortedCh[0].name}`
+          : 'Empty directory';
+      } else {
+        document.getElementById('kpiItemCounts').textContent = 'Single File';
+        document.getElementById('kpiLargestChild').textContent = `Parent: ${node.parentName}`;
+      }
+
+      // Toggle visibility of Root Chart Mode Switcher
+      const toggleGroup = document.getElementById('rootChartModeToggleGroup');
+      const btnModeDisk = document.getElementById('btnChartModeDisk');
+      const btnModeFolder = document.getElementById('btnChartModeFolder');
+      if (isRoot) {
+        toggleGroup.classList.remove('hidden');
+        if (state.rootChartMode === 'disk') {
+          btnModeDisk.className = 'px-2.5 py-1 rounded font-medium bg-indigo-600 text-white transition';
+          btnModeFolder.className = 'px-2.5 py-1 rounded font-medium text-slate-400 hover:text-slate-200 transition';
+        } else {
+          btnModeFolder.className = 'px-2.5 py-1 rounded font-medium bg-indigo-600 text-white transition';
+          btnModeDisk.className = 'px-2.5 py-1 rounded font-medium text-slate-400 hover:text-slate-200 transition';
+        }
+      } else {
+        toggleGroup.classList.add('hidden');
+      }
+
+      // Build Chart Dataset & Breakdown Table
+      const palette = [
+        '#6366f1', '#10b981', '#f59e0b', '#ec4899',
+        '#06b6d4', '#8b5cf6', '#f97316', '#14b8a6'
+      ];
+
+      let chartLabels = [];
+      let chartValues = [];
+      let chartColors = [];
+      let denominatorBytes = node.size;
+      let tableItems = [];
+
+      if (isRoot && state.rootChartMode === 'disk') {
+        // Root folder shown against Total Disk Usage in a pie chart!
+        document.getElementById('chartSectionTitle').textContent = 'Root Folder vs. Total Disk Usage (Pie Chart)';
+        document.getElementById('chartSectionSubtitle').textContent =
+          `Comparing "${node.name}" children (${formatBytes(node.size)}) against Total Disk Capacity (${formatBytes(totalDisk)})`;
+        document.getElementById('breakdownTableTitle').textContent = 'Root Directory & Disk Capacity Breakdown';
+        document.getElementById('breakdownReferenceLabel').textContent = `Disk Total: ${formatBytes(totalDisk)}`;
+
+        denominatorBytes = totalDisk;
+        const sortedChildren = sortNodes(node.children || [], 'size-desc');
+
+        sortedChildren.forEach((ch, idx) => {
+          chartLabels.push(ch.name);
+          chartValues.push(ch.size);
+          chartColors.push(palette[idx % palette.length]);
+          tableItems.push({
+            id: ch.id,
+            name: ch.name,
+            type: ch.type,
+            size: ch.size,
+            pctFolder: node.size > 0 ? (ch.size / node.size) * 100 : 0,
+            pctDisk: totalDisk > 0 ? (ch.size / totalDisk) * 100 : 0,
+            color: palette[idx % palette.length],
+            deletable: true
+          });
+        });
+
+        // Add Other Disk Used & Free Space slices so the Pie Chart represents 100% of Total Disk Usage
+        chartLabels.push('Other Disk Used (System/Outside Root)');
+        chartValues.push(otherUsed);
+        chartColors.push('#475569');
+
+        chartLabels.push('Free Disk Space');
+        chartValues.push(freeDisk);
+        chartColors.push('#1e293b');
+
+        tableItems.push({
+          id: null,
+          name: 'Other Used on Disk (Outside Root)',
+          type: 'system',
+          size: otherUsed,
+          pctFolder: null,
+          pctDisk: totalDisk > 0 ? (otherUsed / totalDisk) * 100 : 0,
+          color: '#475569',
+          deletable: false
+        });
+        tableItems.push({
+          id: null,
+          name: 'Free Available Disk Space',
+          type: 'free',
+          size: freeDisk,
+          pctFolder: null,
+          pctDisk: totalDisk > 0 ? (freeDisk / totalDisk) * 100 : 0,
+          color: '#334155',
+          deletable: false
+        });
+      } else if (node.type === 'directory') {
+        // Subfolder (or Root in 100%-folder mode): map each child's % contribution to this folder
+        document.getElementById('chartSectionTitle').textContent =
+          `Folder Contribution Breakdown: "${node.name}"`;
+        document.getElementById('chartSectionSubtitle').textContent =
+          `Percentage contribution of each child item to "${node.name}" (${formatBytes(node.size)})`;
+        document.getElementById('breakdownTableTitle').textContent =
+          `Child Contributions to "${node.name}"`;
+        document.getElementById('breakdownReferenceLabel').textContent =
+          `100% = ${formatBytes(node.size)}`;
+
+        denominatorBytes = node.size;
+        const sortedChildren = sortNodes(node.children || [], 'size-desc');
+
+        sortedChildren.forEach((ch, idx) => {
+          chartLabels.push(ch.name);
+          chartValues.push(ch.size);
+          chartColors.push(palette[idx % palette.length]);
+          tableItems.push({
+            id: ch.id,
+            name: ch.name,
+            type: ch.type,
+            size: ch.size,
+            pctFolder: node.size > 0 ? (ch.size / node.size) * 100 : 0,
+            pctDisk: totalDisk > 0 ? (ch.size / totalDisk) * 100 : 0,
+            color: palette[idx % palette.length],
+            deletable: true
+          });
+        });
+      } else {
+        // A single file is selected: compare file against its parent folder siblings
+        const parentNode = findParentOfNode(state.tree, node.id) || state.tree;
+        denominatorBytes = parentNode.size;
+        document.getElementById('chartSectionTitle').textContent =
+          `File Share Within Parent Folder "${parentNode.name}"`;
+        document.getElementById('chartSectionSubtitle').textContent =
+          `"${node.name}" accounts for ${formatPct(node.pctOfParent)} of "${parentNode.name}" (${formatBytes(parentNode.size)})`;
+        document.getElementById('breakdownTableTitle').textContent =
+          `Sibling Comparison in "${parentNode.name}"`;
+        document.getElementById('breakdownReferenceLabel').textContent =
+          `Parent = ${formatBytes(parentNode.size)}`;
+
+        const sortedSiblings = sortNodes(parentNode.children || [], 'size-desc');
+        sortedSiblings.forEach((sib, idx) => {
+          const isTarget = sib.id === node.id;
+          const color = isTarget ? '#f43f5e' : palette[idx % palette.length];
+          chartLabels.push(isTarget ? `${sib.name} (Selected)` : sib.name);
+          chartValues.push(sib.size);
+          chartColors.push(color);
+          tableItems.push({
+            id: sib.id,
+            name: sib.name,
+            type: sib.type,
+            size: sib.size,
+            pctFolder: parentNode.size > 0 ? (sib.size / parentNode.size) * 100 : 0,
+            pctDisk: totalDisk > 0 ? (sib.size / totalDisk) * 100 : 0,
+            color,
+            deletable: true,
+            highlight: isTarget
+          });
+        });
+      }
+
+      renderPieChart(chartLabels, chartValues, chartColors, denominatorBytes);
+      renderBreakdownTable(tableItems);
+    }
+
+    function renderPieChart(labels, values, colors, denominatorBytes) {
+      const ctx = document.getElementById('contributionPieChart').getContext('2d');
+      if (pieChartInstance) {
+        pieChartInstance.destroy();
+      }
+
+      if (values.length === 0 || values.every(v => v === 0)) {
+        labels = ['Empty Folder'];
+        values = [1];
+        colors = ['#334155'];
+      }
+
+      pieChartInstance = new Chart(ctx, {
+        type: 'pie',
+        data: {
+          labels,
+          datasets: [{
+            data: values,
+            backgroundColor: colors,
+            borderColor: '#0f172a',
+            borderWidth: 2,
+            hoverOffset: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'right',
+              labels: {
+                color: '#cbd5e1',
+                font: { family: 'Inter', size: 11 },
+                boxWidth: 12,
+                padding: 10
+              }
+            },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              titleColor: '#f8fafc',
+              bodyColor: '#e2e8f0',
+              borderColor: '#334155',
+              borderWidth: 1,
+              padding: 10,
+              callbacks: {
+                label: function(context) {
+                  const val = context.raw || 0;
+                  const pct = denominatorBytes > 0 ? (val / denominatorBytes) * 100 : 0;
+                  return ` ${context.label}: ${formatBytes(val)} (${formatPct(pct)})`;
+                }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function renderBreakdownTable(items) {
+      const tbody = document.getElementById('breakdownTableBody');
+      tbody.innerHTML = '';
+
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-slate-500">This folder is empty.</td></tr>`;
+        return;
+      }
+
+      for (const item of items) {
+        const tr = document.createElement('tr');
+        tr.className = `transition ${
+          item.highlight
+            ? 'bg-rose-500/15 text-white'
+            : item.id
+            ? 'hover:bg-slate-800/60 cursor-pointer text-slate-200'
+            : 'text-slate-400 bg-slate-900/40'
+        }`;
+
+        const pctFolderStr = item.pctFolder !== null ? formatPct(item.pctFolder) : '—';
+        const pctDiskStr = formatPct(item.pctDisk);
+
+        tr.innerHTML = `
+          <td class="py-2 px-2.5 flex items-center gap-2 min-w-0">
+            <span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color: ${item.color}"></span>
+            <span class="truncate font-medium" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
+          </td>
+          <td class="py-2 px-2 text-right mono whitespace-nowrap">${formatBytes(item.size)}</td>
+          <td class="py-2 px-2 text-right mono font-semibold text-emerald-400 whitespace-nowrap">${pctFolderStr}</td>
+          <td class="py-2 px-2 text-right mono text-indigo-300 whitespace-nowrap">${pctDiskStr}</td>
+          <td class="py-2 px-2 text-right">
+            ${
+              item.deletable
+                ? `<button type="button" data-del-id="${item.id}" class="btn-table-del p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition" title="Delete ${escapeHtml(item.name)}">
+                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                   </button>`
+                : `<span class="text-slate-600 text-[10px] mono">—</span>`
+            }
+          </td>
+        `;
+
+        if (item.id) {
+          tr.addEventListener('click', (e) => {
+            if (e.target.closest('.btn-table-del')) return;
+            state.selectedId = item.id;
+            refreshAll();
+          });
+        }
+
+        const delBtn = tr.querySelector('.btn-table-del');
+        if (delBtn) {
+          delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openDeleteConfirmationModal(item.id);
+          });
+        }
+
+        tbody.appendChild(tr);
+      }
+    }
+
+    // =========================================================================
+    // 5. TWO-STEP "MAKE SURE" DELETION WORKFLOW & UNDO SUPPORT
+    // =========================================================================
+    function openDeleteConfirmationModal(targetId) {
+      const targetNode = findNodeById(state.tree, targetId);
+      if (!targetNode || targetNode.id === 'root') return;
+
+      state.pendingDeleteId = targetId;
+
+      document.getElementById('modalTargetName').textContent = targetNode.name;
+      document.getElementById('modalTargetPath').textContent = targetNode.path;
+      document.getElementById('modalTargetScope').textContent =
+        targetNode.type === 'directory'
+          ? `Directory (${targetNode.fileCount} files, ${targetNode.dirCount} subfolders)`
+          : 'Single File';
+      document.getElementById('modalTargetSize').textContent =
+        `${formatBytes(targetNode.size)} (${formatPct(targetNode.pctOfParent)} of ${targetNode.parentName})`;
+      document.getElementById('modalCheckboxItemName').textContent = `"${targetNode.name}"`;
+
+      const checkbox = document.getElementById('modalConfirmCheckbox');
+      const confirmBtn = document.getElementById('btnExecuteDeleteModal');
+      checkbox.checked = false;
+      confirmBtn.disabled = true;
+
+      const modal = document.getElementById('deleteConfirmModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    function closeDeleteConfirmationModal() {
+      state.pendingDeleteId = null;
+      const modal = document.getElementById('deleteConfirmModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function executeConfirmedDelete() {
+      const targetId = state.pendingDeleteId;
+      if (!targetId || targetId === 'root') return;
+
+      const parentNode = findParentOfNode(state.tree, targetId);
+      const targetNode = findNodeById(state.tree, targetId);
+      if (!parentNode || !targetNode) {
+        closeDeleteConfirmationModal();
+        return;
+      }
+
+      // Save snapshot for Undo
+      const childIndex = parentNode.children.findIndex(ch => ch.id === targetId);
+      state.undoStack.push({
+        parentId: parentNode.id,
+        index: childIndex,
+        nodeCopy: JSON.parse(JSON.stringify(targetNode))
+      });
+
+      // Remove from parent
+      parentNode.children.splice(childIndex, 1);
+
+      // If the deleted node was selected, select its parent
+      if (state.selectedId === targetId || !findNodeById(state.tree, state.selectedId)) {
+        state.selectedId = parentNode.id;
+      }
+
+      // Log deletion
+      state.auditLog.unshift({
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        action: 'DELETED',
+        message: `Deleted ${targetNode.type} "${targetNode.path}" — freed ${formatBytes(targetNode.size)} (${formatPct(targetNode.pctOfParent)} of ${parentNode.name}).`
+      });
+
+      closeDeleteConfirmationModal();
+      refreshAll();
+      showToast(`Deleted "${targetNode.name}" and reclaimed ${formatBytes(targetNode.size)}.`);
+    }
+
+    function undoLastDelete() {
+      if (state.undoStack.length === 0) return;
+      const last = state.undoStack.pop();
+      const parentNode = findNodeById(state.tree, last.parentId);
+      if (!parentNode || !parentNode.children) return;
+
+      parentNode.children.splice(last.index, 0, last.nodeCopy);
+      state.selectedId = last.nodeCopy.id;
+
+      state.auditLog.unshift({
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        action: 'RESTORED',
+        message: `Restored "${last.nodeCopy.name}" (${formatBytes(last.nodeCopy.size)}) back into "${parentNode.name}".`
+      });
+
+      refreshAll();
+      showToast(`Restored "${last.nodeCopy.name}".`);
+    }
+
+    // =========================================================================
+    // 6. LOCAL FOLDER SCANNER (webkitdirectory)
+    // =========================================================================
+    function handleLocalFolderUpload(fileList) {
+      if (!fileList || fileList.length === 0) return;
+
+      const firstPath = fileList[0].webkitRelativePath || fileList[0].name;
+      const rootFolderName = firstPath.split('/')[0] || 'Scanned_Folder';
+
+      const newRoot = {
+        id: 'root',
+        name: rootFolderName,
+        type: 'directory',
+        expanded: true,
+        children: []
+      };
+
+      let idCounter = 1;
+      for (const file of fileList) {
+        const relPath = file.webkitRelativePath || `${rootFolderName}/${file.name}`;
+        const parts = relPath.split('/').filter(Boolean);
+        let curr = newRoot;
+
+        for (let i = 1; i < parts.length; i++) {
+          const partName = parts[i];
+          const isFile = i === parts.length - 1;
+
+          if (isFile) {
+            curr.children.push({
+              id: `local-file-${idCounter++}`,
+              name: partName,
+              type: 'file',
+              size: file.size || 0
+            });
+          } else {
+            let nextDir = curr.children.find(c => c.type === 'directory' && c.name === partName);
+            if (!nextDir) {
+              nextDir = {
+                id: `local-dir-${idCounter++}`,
+                name: partName,
+                type: 'directory',
+                expanded: i <= 2,
+                children: []
+              };
+              curr.children.push(nextDir);
+            }
+            curr = nextDir;
+          }
+        }
+      }
+
+      state.tree = newRoot;
+      state.selectedId = 'root';
+      state.undoStack = [];
+      computeTreeMetrics(state.tree);
+
+      // Scale disk capacity appropriately if local folder is smaller/larger
+      if (state.tree.size < 1 * GB) {
+        state.diskConfig.totalBytes = Math.max(state.tree.size * 3, 100 * MB);
+        state.diskConfig.otherUsedBytes = Math.round(state.diskConfig.totalBytes * 0.35);
+      }
+
+      state.auditLog.unshift({
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        action: 'SCAN',
+        message: `Loaded local folder "${rootFolderName}" (${fileList.length} files, ${formatBytes(state.tree.size)}).`
+      });
+
+      refreshAll();
+      showToast(`Scanned "${rootFolderName}" (${fileList.length} files).`);
+    }
+
+    // =========================================================================
+    // 7. AUDIT LOG, TOAST & EVENT LISTENERS
+    // =========================================================================
+    function renderAuditLog() {
+      const container = document.getElementById('auditLogList');
+      container.innerHTML = '';
+      for (const entry of state.auditLog) {
+        const badgeColor =
+          entry.action === 'DELETED'
+            ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+            : entry.action === 'RESTORED'
+            ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+            : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30';
+
+        const div = document.createElement('div');
+        div.className = 'bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1';
+        div.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${badgeColor}">${entry.action}</span>
+            <span class="text-[10px] text-slate-500 mono">${entry.time}</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed">${escapeHtml(entry.message)}</p>
+        `;
+        container.appendChild(div);
+      }
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const banner = document.getElementById('toastBanner');
+      document.getElementById('toastMessage').textContent = msg;
+      banner.classList.remove('hidden');
+      banner.classList.add('flex');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        banner.classList.add('hidden');
+        banner.classList.remove('flex');
+      }, 3600);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function setExpandRecursively(node, expanded) {
+      if (node.type === 'directory') {
+        node.expanded = expanded;
+        (node.children || []).forEach(ch => setExpandRecursively(ch, expanded));
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      // Search filter
+      const searchInput = document.getElementById('treeSearchInput');
+      const clearSearchBtn = document.getElementById('btnClearSearch');
+      searchInput.addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        clearSearchBtn.classList.toggle('hidden', !state.searchQuery);
+        renderTree();
+        if (window.lucide) window.lucide.createIcons();
+      });
+      clearSearchBtn.addEventListener('click', () => {
+        state.searchQuery = '';
+        searchInput.value = '';
+        clearSearchBtn.classList.add('hidden');
+        renderTree();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      // Sort select
+      document.getElementById('treeSortSelect').addEventListener('change', (e) => {
+        state.sortBy = e.target.value;
+        refreshAll();
+      });
+
+      // Expand / Collapse All
+      document.getElementById('btnExpandAll').addEventListener('click', () => {
+        setExpandRecursively(state.tree, true);
+        renderTree();
+        if (window.lucide) window.lucide.createIcons();
+      });
+      document.getElementById('btnCollapseAll').addEventListener('click', () => {
+        setExpandRecursively(state.tree, false);
+        state.tree.expanded = true;
+        renderTree();
+        if (window.lucide) window.lucide.createIcons();
+      });
+
+      // Chart Mode Toggle (Root vs Total Disk vs Within Folder)
+      document.getElementById('btnChartModeDisk').addEventListener('click', () => {
+        state.rootChartMode = 'disk';
+        renderInspectorAndChart();
+      });
+      document.getElementById('btnChartModeFolder').addEventListener('click', () => {
+        state.rootChartMode = 'folder';
+        renderInspectorAndChart();
+      });
+
+      // Top & Inspector Delete Buttons
+      document.getElementById('btnDeleteSelectedTop').addEventListener('click', () => {
+        if (state.selectedId && state.selectedId !== 'root') {
+          openDeleteConfirmationModal(state.selectedId);
+        }
+      });
+      document.getElementById('btnDeleteSelectedInspector').addEventListener('click', () => {
+        if (state.selectedId && state.selectedId !== 'root') {
+          openDeleteConfirmationModal(state.selectedId);
+        }
+      });
+
+      // Delete Confirmation Modal Controls
+      document.getElementById('modalConfirmCheckbox').addEventListener('change', (e) => {
+        document.getElementById('btnExecuteDeleteModal').disabled = !e.target.checked;
+      });
+      document.getElementById('btnCancelDeleteModal').addEventListener('click', closeDeleteConfirmationModal);
+      document.getElementById('btnExecuteDeleteModal').addEventListener('click', executeConfirmedDelete);
+
+      // Undo & Reset
+      document.getElementById('btnUndoDelete').addEventListener('click', undoLastDelete);
+      document.getElementById('btnResetDemo').addEventListener('click', () => {
+        state.tree = createInitialTree();
+        state.selectedId = 'root';
+        state.undoStack = [];
+        state.diskConfig = {
+          label: 'NVMe0n1p2 (System SSD)',
+          totalBytes: 512 * GB,
+          otherUsedBytes: 158 * GB
+        };
+        state.auditLog.unshift({
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          action: 'RESET',
+          message: 'Reset directory tree to default sample filesystem.'
+        });
+        refreshAll();
+        showToast('Directory tree reset to default.');
+      });
+
+      // Local Folder Input
+      document.getElementById('folderUploadInput').addEventListener('change', (e) => {
+        handleLocalFolderUpload(e.target.files);
+      });
+
+      // Disk Settings Modal
+      const diskModal = document.getElementById('diskSettingsModal');
+      document.getElementById('btnEditDiskModal').addEventListener('click', () => {
+        document.getElementById('inputDiskLabel').value = state.diskConfig.label;
+        document.getElementById('inputTotalDiskGB').value = (state.diskConfig.totalBytes / GB).toFixed(0);
+        document.getElementById('inputOtherUsedGB').value = (state.diskConfig.otherUsedBytes / GB).toFixed(1);
+        diskModal.classList.remove('hidden');
+        diskModal.classList.add('flex');
+      });
+      document.getElementById('btnCloseDiskModal').addEventListener('click', () => {
+        diskModal.classList.add('hidden');
+        diskModal.classList.remove('flex');
+      });
+      document.getElementById('btnSaveDiskSettings').addEventListener('click', () => {
+        const label = document.getElementById('inputDiskLabel').value.trim() || 'System Disk';
+        const totalGB = Math.max(1, parseFloat(document.getElementById('inputTotalDiskGB').value) || 512);
+        const otherGB = Math.max(0, parseFloat(document.getElementById('inputOtherUsedGB').value) || 0);
+        state.diskConfig.label = label;
+        state.diskConfig.totalBytes = totalGB * GB;
+        state.diskConfig.otherUsedBytes = otherGB * GB;
+        diskModal.classList.add('hidden');
+        diskModal.classList.remove('flex');
+        refreshAll();
+        showToast('Updated total disk capacity parameters.');
+      });
+
+      // Log Drawer
+      const logDrawer = document.getElementById('logDrawerBackdrop');
+      document.getElementById('btnToggleLogDrawer').addEventListener('click', () => {
+        logDrawer.classList.remove('hidden');
+      });
+      document.getElementById('btnCloseLogDrawer').addEventListener('click', () => {
+        logDrawer.classList.add('hidden');
+      });
+      logDrawer.addEventListener('click', (e) => {
+        if (e.target === logDrawer) logDrawer.classList.add('hidden');
+      });
+
+      // Initial render
+      refreshAll();
+    });
+  </script>
+</body>
+</html>
