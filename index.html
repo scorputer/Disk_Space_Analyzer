@@ -49,7 +49,8 @@
         <div>
           <div class="flex items-center gap-2">
             <h1 class="text-base font-bold tracking-tight text-white">TreePulse Disk Analyzer</h1>
-            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">v1.0 GUI</span>
+            <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">v1.1 GUI</span>
+            <span id="diskModeBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Sample Tree</span>
           </div>
           <p class="text-xs text-slate-400">Hierarchical Directory Size Tree, Parent Contribution Mapper &amp; Safe Deletion Utility</p>
         </div>
@@ -72,10 +73,10 @@
         </div>
 
         <!-- Toolbar Actions -->
-        <label for="folderUploadInput" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition">
+        <button id="btnScanFolder" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition">
           <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
           <span>Scan Local Folder</span>
-        </label>
+        </button>
         <input id="folderUploadInput" type="file" webkitdirectory directory multiple class="hidden" />
 
         <button id="btnEditDiskModal" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition" title="Configure Total Disk Size">
@@ -288,7 +289,7 @@
         </div>
         <div>
           <h3 class="text-base font-bold text-white">Confirm Permanent Deletion</h3>
-          <p class="text-xs text-slate-300 mt-0.5">Please make sure before deleting this item from the directory tree.</p>
+          <p id="modalModeWarning" class="text-xs text-slate-300 mt-0.5">Please make sure before deleting this item from the directory tree.</p>
         </div>
       </div>
 
@@ -507,6 +508,7 @@
         totalBytes: 512 * GB,
         otherUsedBytes: 158 * GB
       },
+      accessMode: 'sample', // 'sample' | 'live-rw' | 'live-ro' | 'fallback-ro'
       pendingDeleteId: null,
       undoStack: [],
       auditLog: [
@@ -698,8 +700,20 @@
         `${state.tree.dirCount} folders, ${state.tree.fileCount} files`;
 
       const undoBtn = document.getElementById('btnUndoDelete');
-      undoBtn.disabled = state.undoStack.length === 0;
+      undoBtn.disabled = state.undoStack.length === 0 || state.accessMode === 'live-rw';
       document.getElementById('logCountBadge').textContent = String(state.auditLog.length);
+
+      const modeBadge = document.getElementById('diskModeBadge');
+      if (state.accessMode === 'live-rw') {
+        modeBadge.textContent = 'Live Disk (Read/Write)';
+        modeBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+      } else if (state.accessMode === 'live-ro' || state.accessMode === 'fallback-ro') {
+        modeBadge.textContent = 'Local Scan (Read-Only)';
+        modeBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30';
+      } else {
+        modeBadge.textContent = 'Sample Tree';
+        modeBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700';
+      }
     }
 
     function renderBreadcrumbs() {
@@ -1249,6 +1263,15 @@
 
       state.pendingDeleteId = targetId;
 
+      const modeWarnEl = document.getElementById('modalModeWarning');
+      if (state.accessMode === 'live-rw' && targetNode.parentHandle) {
+        modeWarnEl.innerHTML = '<span class="text-rose-300 font-semibold">Live Disk Mode:</span> This will permanently delete the item from your hard drive and cannot be undone.';
+      } else if (state.accessMode === 'live-ro' || state.accessMode === 'fallback-ro') {
+        modeWarnEl.textContent = 'Read-Only Scan: This removes the item from the chart and tree view only (your local disk files are untouched).';
+      } else {
+        modeWarnEl.textContent = 'Please make sure before deleting this item from the directory tree.';
+      }
+
       document.getElementById('modalTargetName').textContent = targetNode.name;
       document.getElementById('modalTargetPath').textContent = targetNode.path;
       document.getElementById('modalTargetScope').textContent =
@@ -1277,7 +1300,7 @@
       modal.classList.remove('flex');
     }
 
-    function executeConfirmedDelete() {
+    async function executeConfirmedDelete() {
       const targetId = state.pendingDeleteId;
       if (!targetId || targetId === 'root') return;
 
@@ -1288,13 +1311,36 @@
         return;
       }
 
-      // Save snapshot for Undo
+      // If in Live Disk (Read/Write) mode, perform actual deletion on disk first
+      let deletedFromDisk = false;
+      if (state.accessMode === 'live-rw' && targetNode.parentHandle) {
+        try {
+          await targetNode.parentHandle.removeEntry(targetNode.name, {
+            recursive: targetNode.type === 'directory'
+          });
+          deletedFromDisk = true;
+        } catch (err) {
+          closeDeleteConfirmationModal();
+          showToast(`Could not delete "${targetNode.name}" from disk: ${err.message || err}`);
+          state.auditLog.unshift({
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            action: 'ERROR',
+            message: `Failed to delete "${targetNode.path}" from disk: ${err.message || err}`
+          });
+          refreshAll();
+          return;
+        }
+      }
+
       const childIndex = parentNode.children.findIndex(ch => ch.id === targetId);
-      state.undoStack.push({
-        parentId: parentNode.id,
-        index: childIndex,
-        nodeCopy: JSON.parse(JSON.stringify(targetNode))
-      });
+      if (!deletedFromDisk) {
+        // Save snapshot for Undo only in simulated/read-only view
+        state.undoStack.push({
+          parentId: parentNode.id,
+          index: childIndex,
+          nodeCopy: JSON.parse(JSON.stringify(targetNode))
+        });
+      }
 
       // Remove from parent
       parentNode.children.splice(childIndex, 1);
@@ -1308,12 +1354,16 @@
       state.auditLog.unshift({
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
         action: 'DELETED',
-        message: `Deleted ${targetNode.type} "${targetNode.path}" — freed ${formatBytes(targetNode.size)} (${formatPct(targetNode.pctOfParent)} of ${parentNode.name}).`
+        message: `${deletedFromDisk ? '[DISK] ' : ''}Deleted ${targetNode.type} "${targetNode.path}" — freed ${formatBytes(targetNode.size)} (${formatPct(targetNode.pctOfParent)} of ${parentNode.name}).`
       });
 
       closeDeleteConfirmationModal();
       refreshAll();
-      showToast(`Deleted "${targetNode.name}" and reclaimed ${formatBytes(targetNode.size)}.`);
+      showToast(
+        deletedFromDisk
+          ? `Permanently deleted "${targetNode.name}" from disk (${formatBytes(targetNode.size)}).`
+          : `Deleted "${targetNode.name}" from tree (${formatBytes(targetNode.size)}).`
+      );
     }
 
     function undoLastDelete() {
@@ -1336,8 +1386,105 @@
     }
 
     // =========================================================================
-    // 6. LOCAL FOLDER SCANNER (webkitdirectory)
+    // 6. LOCAL FOLDER SCANNER (File System Access API + webkitdirectory fallback)
     // =========================================================================
+    async function scanDirectoryWithPicker() {
+      if (typeof window.showDirectoryPicker === 'function') {
+        try {
+          let dirHandle;
+          let mode = 'live-rw';
+          try {
+            dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+          } catch (rwErr) {
+            // If user cancelled picker, abort without fallback
+            if (rwErr && rwErr.name === 'AbortError') return;
+            // Otherwise (e.g. readwrite denied or cross-origin iframe), try read-only or fallback
+            try {
+              dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+              mode = 'live-ro';
+            } catch (roErr) {
+              if (roErr && roErr.name === 'AbortError') return;
+              throw roErr;
+            }
+          }
+
+          showToast(`Scanning "${dirHandle.name}"...`);
+          let idCounter = 1;
+          let fileTotal = 0;
+
+          async function buildFromHandle(handle, parentHandle, depth, isRootNode) {
+            const node = {
+              id: isRootNode ? 'root' : `fsa-dir-${idCounter++}`,
+              name: handle.name,
+              type: 'directory',
+              expanded: depth <= 1,
+              handle,
+              parentHandle,
+              children: []
+            };
+            for await (const entry of handle.values()) {
+              if (entry.kind === 'directory') {
+                const childDir = await buildFromHandle(entry, handle, depth + 1, false);
+                node.children.push(childDir);
+              } else {
+                let size = 0;
+                try {
+                  const f = await entry.getFile();
+                  size = f.size || 0;
+                } catch (_e) {
+                  size = 0;
+                }
+                fileTotal += 1;
+                node.children.push({
+                  id: `fsa-file-${idCounter++}`,
+                  name: entry.name,
+                  type: 'file',
+                  size,
+                  handle: entry,
+                  parentHandle: handle
+                });
+              }
+            }
+            return node;
+          }
+
+          const newRoot = await buildFromHandle(dirHandle, null, 0, true);
+          state.tree = newRoot;
+          state.selectedId = 'root';
+          state.undoStack = [];
+          state.accessMode = mode;
+          computeTreeMetrics(state.tree);
+
+          if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+            try {
+              const est = await navigator.storage.estimate();
+              if (est && est.quota && est.quota > state.tree.size) {
+                state.diskConfig.totalBytes = est.quota;
+                state.diskConfig.otherUsedBytes = Math.max(0, (est.usage || 0));
+              }
+            } catch (_e) {}
+          }
+          if (state.tree.size < 1 * GB && state.diskConfig.totalBytes > 50 * GB) {
+            state.diskConfig.totalBytes = Math.max(state.tree.size * 3, 100 * MB);
+            state.diskConfig.otherUsedBytes = Math.round(state.diskConfig.totalBytes * 0.35);
+          }
+
+          state.auditLog.unshift({
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            action: 'SCAN',
+            message: `Opened "${dirHandle.name}" via File System Access API (${fileTotal} files, ${formatBytes(state.tree.size)}, ${mode === 'live-rw' ? 'Read/Write' : 'Read-Only'}).`
+          });
+
+          refreshAll();
+          showToast(`Scanned "${dirHandle.name}" (${fileTotal} files).`);
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          // Fall back to standard folder input when showDirectoryPicker is blocked
+        }
+      }
+      document.getElementById('folderUploadInput').click();
+    }
     function handleLocalFolderUpload(fileList) {
       if (!fileList || fileList.length === 0) return;
 
@@ -1389,6 +1536,7 @@
       state.tree = newRoot;
       state.selectedId = 'root';
       state.undoStack = [];
+      state.accessMode = 'fallback-ro';
       computeTreeMetrics(state.tree);
 
       // Scale disk capacity appropriately if local folder is smaller/larger
@@ -1534,6 +1682,7 @@
         state.tree = createInitialTree();
         state.selectedId = 'root';
         state.undoStack = [];
+        state.accessMode = 'sample';
         state.diskConfig = {
           label: 'NVMe0n1p2 (System SSD)',
           totalBytes: 512 * GB,
@@ -1548,7 +1697,8 @@
         showToast('Directory tree reset to default.');
       });
 
-      // Local Folder Input
+      // Local Folder Scanner (File System Access API with webkitdirectory fallback)
+      document.getElementById('btnScanFolder').addEventListener('click', scanDirectoryWithPicker);
       document.getElementById('folderUploadInput').addEventListener('change', (e) => {
         handleLocalFolderUpload(e.target.files);
       });
